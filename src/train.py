@@ -14,7 +14,7 @@ from src.data_builders.smhi_dataloader import parse_config
 from src.models import MODELREGISTRY
 
 
-def train_ddpm(run_id: str, config_path: str = "./src/configs/training_config.toml"):
+def train_ddpm(run_id: str, config_path: str = "./src/configs/training_config.toml", checkpoint_path: str | None = None):
 
     seed = 42
     pl.seed_everything(seed, workers=True)
@@ -85,7 +85,7 @@ def train_ddpm(run_id: str, config_path: str = "./src/configs/training_config.to
     )
 
     rank_zero_info(f"Training on {torch.cuda.device_count()} devices.")
-    trainer.fit(model, datamodule=datamodule)
+    trainer.fit(model, datamodule=datamodule, ckpt_path=checkpoint_path)
 
     rank_zero_info(f"Training completed. Best model saved at: {checkpoint_callback.best_model_path}")
     trainer.test(model, datamodule=datamodule)
@@ -109,6 +109,13 @@ def parse_args():
         help="ID for the current training run.",
     )
 
+    parser.add_argument(
+        "--checkpoint_path",
+        type=str,
+        default=None,
+        help="Path to the checkpoint to resume training from.",
+    )
+
     return parser.parse_args()
 
 
@@ -117,4 +124,4 @@ if __name__ == "__main__":
 
     args = parse_args()
 
-    train_ddpm(run_id=args.run_id, config_path=args.config_path)
+    train_ddpm(run_id=args.run_id, config_path=args.config_path, checkpoint_path=args.checkpoint_path)

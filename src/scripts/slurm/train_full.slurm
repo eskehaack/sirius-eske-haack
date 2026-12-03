@@ -8,7 +8,7 @@
 #SBATCH --nodes=1
 #SBATCH --ntasks-per-node=8
 #SBATCH --gpus-per-node=8
-#SBATCH --time=18:00:00
+#SBATCH --time=15:00:00
 #SBATCH --output=./hpc_outputs/train/%x-%j.out
 #SBATCH --error=./hpc_outputs/train/%x-%j.err
 
@@ -49,4 +49,5 @@ srun --kill-on-bad-exit=1 --label --cpu-bind="$CPU_BIND" \
     singularity exec --bind /scratch/project_465002687 "$SIF" \
     python -m src.train \
         --config_path "$CONFIG_PATH" \
-        --run_id "$SLURM_JOB_ID"
+        --run_id "$SLURM_JOB_ID" \
+        --checkpoint_path "./checkpoints/24220137/last.ckpt"
