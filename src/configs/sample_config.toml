@@ -1,6 +1,6 @@
 [training]
 batch_size = 1
-max_epochs = 2
+max_epochs = 10
 num_workers = 7
 checkpoint_dir = "./checkpoints/"
 checkpoint_every_n_steps = 0
@@ -15,7 +15,7 @@ base_channels = 32
 channel_mults = [1, 2, 4, 8]
 attention = false
 num_heads = 4
-diffusion_model = "edm"
+diffusion_model = "conditional_unet"
 schedule = "cosine"
 timesteps = 1000
 image_size = [432, 432]

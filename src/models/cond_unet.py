@@ -29,7 +29,7 @@ class LitConditionalUNet(LitConditionalDiffusion):
         pred = self.model(x_dummy, condition, t)
         loss = F.mse_loss(pred, x0)
 
-        self.log("train_loss", loss, prog_bar=True, on_step=True, on_epoch=True)
+        self.log("train_loss", loss.item(), prog_bar=False, on_step=True, on_epoch=True)
         return loss
 
     def validation_step(self, batch, batch_idx):
@@ -45,7 +45,7 @@ class LitConditionalUNet(LitConditionalDiffusion):
         pred = self.model(x_dummy, condition, t)
         loss = F.mse_loss(pred, x0)
 
-        self.log("val_loss", loss, prog_bar=True, on_epoch=True)
+        self.log("val_loss", loss.item(), prog_bar=False, on_epoch=True)
         return loss
 
     @torch.inference_mode()
