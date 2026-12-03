@@ -8,7 +8,7 @@
 #SBATCH --nodes=1
 #SBATCH --ntasks-per-node=8
 #SBATCH --gpus-per-node=8
-#SBATCH --time=01:00:00
+#SBATCH --time=18:00:00
 #SBATCH --output=./hpc_outputs/train/%x-%j.out
 #SBATCH --error=./hpc_outputs/train/%x-%j.err
 
@@ -40,7 +40,7 @@ srun --ntasks=1 rocm-smi
 # ---------------- Run ----------------
 cd "/scratch/project_465002687/sirius/"
 SIF="/scratch/project_465002687/ec_earth/containers/dockerv5.sif"
-CONFIG_PATH="./src/configs/sample_config.toml"   # <- check: same config for train and sample?
+CONFIG_PATH="./src/configs/training_config.toml"   # <- check: same config for train and sample?
 
 CPU_BIND="mask_cpu:0xfe000000000000,0xfe00000000000000,0xfe0000,0xfe000000,0xfe,0xfe00,0xfe00000000,0xfe0000000000"
 
@@ -50,14 +50,3 @@ srun --kill-on-bad-exit=1 --label --cpu-bind="$CPU_BIND" \
     python -m src.train \
         --config_path "$CONFIG_PATH" \
         --run_id "$SLURM_JOB_ID"
-
-# Sampling: single task (uses 1 of 8 GPUs; consider a separate job or parallelizing ensemble members)
-srun --ntasks=1 --cpus-per-task=7 \
-    singularity exec --bind /scratch/project_465002687 "$SIF" \
-    python -m src.sample \
-        --config_path "$CONFIG_PATH" \
-        --run_id "$SLURM_JOB_ID" \
-        --ensemble_size 5 \
-        --timesteps 1000 \
-        --sample_type "ddpm" \
-        --num_workers 2

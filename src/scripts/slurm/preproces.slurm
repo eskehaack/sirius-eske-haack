@@ -5,8 +5,8 @@
 #SBATCH --nodes=1
 #SBATCH --ntasks-per-node=1
 #SBATCH --cpus-per-task=16
-#SBATCH --mem=128G
-#SBATCH --time=02:00:00
+#SBATCH --mem=256G
+#SBATCH --time=04:00:00
 #SBATCH --output=./hpc_outputs/preprocess/%x-%j.out
 #SBATCH --error=./hpc_outputs/preprocess/%x-%j.err
 
@@ -14,7 +14,7 @@ set -euo pipefail
 
 cd "/scratch/project_465002687/sirius/"
 
-SIF="/scratch/project_465002687/ec_earth/containers/dockerv5.sif"
+SIF="/scratch/project_465002687/ec_earth/containers/dockerv7.sif"
 
 pwd
 

@@ -1,16 +1,26 @@
 [training]
-batch_size = 4
-max_epochs = 1
+batch_size = 1
+max_epochs = 50
+num_workers = 7
+checkpoint_dir = "./checkpoints/"
+checkpoint_every_n_steps = 0
+log_every_n_step = 10
+
+[hyperparams]
 lr = 1e-4
-base_channels = 64
-num_workers = 4
+min_lr = 0.07
+backbone = "super_unet"
 target_channels = 4
 condition_channels = 20
-checkpoint_dir = "./checkpoints/"
-timesteps = 100
-channel_mults = [1, 2, 4, 8]
-checkpoint_every_n_steps = 1000
-log_every_n_step = 100
+base_channels = 64
+channel_mults = [2, 4, 8, 12]
+attention = false
+num_heads = 4
+diffusion_model = "edm"
+schedule = "cosine"
+timesteps = 1000
+image_size = [432, 432]
+dropout = 0.05
 
 [dates]
 train_blocks = [
@@ -42,6 +52,9 @@ val_blocks = [
   ["2069-01-01", "2070-12-31"],
   ["2081-01-01", "2082-12-31"],
   ["2093-01-01", "2094-12-31"]
+]
+
+inference_blocks = [
 ]
 daily_frequency = true
 
