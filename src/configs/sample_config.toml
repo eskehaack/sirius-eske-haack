@@ -7,7 +7,7 @@ checkpoint_every_n_steps = 0
 log_every_n_step = 10
 
 [hyperparams]
-lr = 1e-4
+lr = 1e-5
 backbone = "super_unet"
 target_channels = 4
 condition_channels = 20

@@ -27,6 +27,14 @@ def plot_residuals(x='tas', period='historical'):
         hclim     = hclim * 86400.0
         residual  = residual * 86400.0
 
+        unit = "kg m-2"
+    else:
+        regridded = regridded - 273.15
+        hclim     = hclim - 273.15
+        residual  = residual - 273.15
+
+        unit = "°C"
+
     rp = ds_hcl['rotated_latitude_longitude'].attrs
     proj = ccrs.RotatedPole(
         pole_longitude=rp['grid_north_pole_longitude'],
@@ -38,7 +46,7 @@ def plot_residuals(x='tas', period='historical'):
     vmax = round(max(np.nanpercentile(regridded.values, 98), np.nanpercentile(hclim.values, 98)), 1)
     res_abs = round(np.nanpercentile(np.abs(residual.values), 98), 1)
 
-    fig = plt.figure(figsize=(pg.FIG_FULL[0]*1.5, pg.FIG_FULL[1]), constrained_layout=True)
+    fig = plt.figure(figsize=pg.FIG_WIDE)
     gs  = fig.add_gridspec(2, 3, height_ratios=[2, 1])
 
     map_axes  = [fig.add_subplot(gs[0, i], projection=proj) for i in range(3)]
@@ -69,7 +77,7 @@ def plot_residuals(x='tas', period='historical'):
     cb_temp = fig.colorbar(mpl.colorizer.ColorizingArtist(colorizer), 
                            ax=map_axes[:2], orientation="vertical",
                            fraction=0.046, pad=0.04, shrink=0.85, extend='both')
-    cb_temp.set_label(f"{x} [{regridded.attrs.get('units', '')}]")
+    cb_temp.set_label(f"{x} [{unit}]")
     cb_temp.ax.tick_params()
 
     # Separate colorbar for residuals
@@ -77,7 +85,7 @@ def plot_residuals(x='tas', period='historical'):
     cb_res = fig.colorbar(mpl.colorizer.ColorizingArtist(colorizer), 
                           ax=map_axes[2], orientation="vertical",
                           fraction=0.046, pad=0.04, shrink=0.85, extend='both')
-    cb_res.set_label(f"Δ{x} [{regridded.attrs.get('units', '')}]")
+    cb_res.set_label(f"Δ{x} [{unit}]")
     cb_res.ax.tick_params()
 
     def plot_hist(ax, data, xlabel):
@@ -90,9 +98,9 @@ def plot_residuals(x='tas', period='historical'):
         ax.tick_params()
         ax.grid(alpha=0.3, linestyle="--", linewidth=0.5)
 
-    plot_hist(hist_axes[0], regridded, f"{x} [{regridded.attrs.get('units', '')}]")
-    plot_hist(hist_axes[1], hclim,     f"{x} [{hclim.attrs.get('units', '')}]")
-    plot_hist(hist_axes[2], residual,  f"Δ{x} [{regridded.attrs.get('units', '')}]")
+    plot_hist(hist_axes[0], regridded, f"{x} [{unit}]")
+    plot_hist(hist_axes[1], hclim,     f"{x} [{unit}]")
+    plot_hist(hist_axes[2], residual,  f"Δ{x} [{unit}]")
 
     period_title = {
         "historical": "Historical (1985-2014)",
@@ -105,6 +113,7 @@ def plot_residuals(x='tas', period='historical'):
     plt.close()
 
 if __name__ == "__main__":
+    pg.setup()
     plot_residuals(x='tas', period='historical')
     plot_residuals(x='pr', period='historical')
     # plot_residuals(x='tasmin', period='historical')

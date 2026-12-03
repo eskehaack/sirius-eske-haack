@@ -48,6 +48,22 @@ class LitConditionalUNet(LitConditionalDiffusion):
         self.log("val_loss", loss.item(), prog_bar=False, on_epoch=True)
         return loss
 
+    def test_step(self, batch, batch_idx):
+        x0, condition = self._load_batch(batch)
+
+        b = x0.shape[0]
+        t = torch.full((b,), 0, device=self.device, dtype=torch.long)
+        x_dummy = torch.zeros(
+            b, self.target_channels, condition.shape[2], condition.shape[3],
+            device=self.device,
+        )
+
+        pred = self.model(x_dummy, condition, t)
+        loss = F.mse_loss(pred, x0)
+
+        self.log("test_loss", loss.item(), prog_bar=False, on_epoch=True)
+        return loss
+
     @torch.inference_mode()
     def sample(
         self,
