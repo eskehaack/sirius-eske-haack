@@ -32,7 +32,7 @@ from src.models import MODELREGISTRY
 # Model
 # ----------------------------------------------------
 
-def load_checkpoint(run_id: str, checkpoint: str = "last") -> tuple[pl.LightningModule, dict]:
+def load_checkpoint(run_id: str, checkpoint: str = "last", static_features: torch.Tensor = None) -> tuple[pl.LightningModule, dict]:
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     checkpoint_path = Path(f"./checkpoints/{run_id}/{checkpoint}.ckpt")
@@ -50,7 +50,7 @@ def load_checkpoint(run_id: str, checkpoint: str = "last") -> tuple[pl.Lightning
             f"Checkpoint file not found: {checkpoint_path}\nModel training did not complete as expected."
         )
 
-    model = MODELREGISTRY[m_spec].load_from_checkpoint(checkpoint_path)
+    model = MODELREGISTRY[m_spec].load_from_checkpoint(checkpoint_path, static_features=static_features)
     model.eval()
     model.to(device)
     # _load_batch caches the interpolated static field; reset so it is rebuilt from this run's data
@@ -224,16 +224,16 @@ def main(
     torch.set_float32_matmul_precision("medium")
     os.makedirs("dist_test", exist_ok=True)  # sample_ddpm writes step diagnostics here
 
-    model, config = load_checkpoint(run_id, checkpoint)
-    device = model.device
-    hyperparams = config["hyperparameters"]
-
     train_cfg = parse_config("training", config_path)
     if num_workers is None:
         num_workers = int(train_cfg["num_workers"])
 
     datamodule, loader = build_dataloader(config_path, split, batch_size, num_workers)
     stats = load_stats(config_path, stats_path)
+
+    model, config = load_checkpoint(run_id, checkpoint, static_features=datamodule.train_ds.static_features)
+    device = model.device
+    hyperparams = config["hyperparameters"]
 
     # Training ran with precision="16-mixed"; --amp reproduces that for the forward passes
     use_amp = amp and device.type == "cuda"
@@ -254,9 +254,9 @@ def main(
     batches = itertools.islice(loader, batch_index, batch_index + num_batches)
     for batch_idx, batch in enumerate(batches, start=batch_index):
         batch = move_batch_like_trainer(batch, model, datamodule, device)
-        x, y, static, idx = batch
+        x, y, c = batch
         target_vars = list(y.keys())  # same order _load_batch stacks them in
-        date = pd.to_datetime(dataset.z_pred['time'][int(idx[0])], unit="D", origin=pd.Timestamp("1850-01-01"))
+        date = pd.to_datetime(dataset.z_pred['time'][c], unit="D", origin=pd.Timestamp("1850-01-01"))
 
         with torch.no_grad(), autocast:
             x0, condition = model._load_batch(batch)
