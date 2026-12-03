@@ -40,7 +40,7 @@ srun --ntasks=1 rocm-smi
 # ---------------- Run ----------------
 cd "/scratch/project_465002687/sirius/"
 SIF="/scratch/project_465002687/ec_earth/containers/dockerv5.sif"
-CONFIG_PATH="./src/configs/training_config.toml"   # <- check: same config for train and sample?
+CONFIG_PATH="./src/configs/unet_config.toml"   # <- check: same config for train and sample?
 
 CPU_BIND="mask_cpu:0xfe000000000000,0xfe00000000000000,0xfe0000,0xfe000000,0xfe,0xfe00,0xfe00000000,0xfe0000000000"
 
