@@ -24,6 +24,7 @@ class LitConditionalDiffusion(LightningModule):
 
         self.training_image_size: tuple[int, int] = hyperparameters['image_size']
         self.lr: float = hyperparameters['lr']
+        self.min_lr: float = hyperparameters.get("min_lr", self.lr * 0.5)
         self.max_epochs: int = hyperparameters['max_epochs']
         self.timesteps: int = hyperparameters.get("timesteps", 1000)
 
@@ -136,7 +137,7 @@ class LitConditionalDiffusion(LightningModule):
     def configure_optimizers(self):
         optimizer = torch.optim.AdamW(self.parameters(), lr=self.lr)
         scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
-            optimizer, T_max=self.max_epochs, eta_min=self.lr * 0.5
+            optimizer, T_max=self.max_epochs, eta_min=self.lr * self.min_lr
         )
         return [optimizer], [{"scheduler": scheduler, "interval": "epoch"}]
 
