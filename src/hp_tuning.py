@@ -3,18 +3,34 @@
 # on a dedicated GPU using TPE (Bayesian) search over lr, channels, timesteps, and dropout.
 
 import os
+
+_local_rank = os.environ.get("SLURM_LOCALID", os.environ.get("LOCAL_RANK", "0"))
+os.environ["ROCR_VISIBLE_DEVICES"] = _local_rank   # this task sees only "its" GPU
+os.environ.pop("HIP_VISIBLE_DEVICES", None)        # avoid conflicting visibility lists
+os.environ.pop("CUDA_VISIBLE_DEVICES", None)
+
 import argparse
 import logging
 from pathlib import Path
 
 import torch
 import optuna
-from optuna.pruners import MedianPruner
+from optuna.pruners import ThresholdPruner
 from optuna.samplers import TPESampler
+from optuna.storages import JournalStorage
+from optuna.storages.journal import JournalFileBackend
+from optuna.study import MaxTrialsCallback
+from optuna.trial import TrialState
+from optuna.importance import get_param_importances, FanovaImportanceEvaluator
+from optuna.visualization import (
+    plot_param_importances, plot_slice, plot_contour,
+    plot_parallel_coordinate, plot_optimization_history,
+)
 import lightning.pytorch as pl
 from lightning.pytorch.callbacks import ModelCheckpoint, LearningRateMonitor
 from lightning.pytorch.callbacks.early_stopping import EarlyStopping
 from lightning.pytorch.loggers import TensorBoardLogger
+from lightning.pytorch.plugins.environments import LightningEnvironment
 
 from src.data_builders.dataloader import DataModule
 from src.data_builders.smhi_dataloader import parse_config
@@ -26,10 +42,9 @@ log = logging.getLogger(__name__)
 # Adjust these ranges to taste.
 
 SEARCH_SPACE = {
-    "lr":             ("float_log", 1e-5, 1e-3),          # log-uniform
-    "base_channels":  ("categorical", [16, 32, 64]),
+    "lr":             ("float_log", 2e-4, 7e-4),          # log-uniform
+    "min_lr":         ("float_log", 0.01, 0.5),           # log-uniform
     "dropout":        ("float", 0.0, 0.3),
-    "attention":    ("categorical", [True, False]),
 }
 
 FIXED_HYPERPARAMS = {
@@ -37,15 +52,44 @@ FIXED_HYPERPARAMS = {
     "condition_channels": 20,
     "image_size": [432, 432],
     "backbone": "super_unet",
-    "diffusion_model": "edm",
+    "diffusion_model": "conditional_unet",
     "schedule": "cosine",
     "timesteps": 1000,
     "channel_mults": [1, 2, 4, 8],
-    "attention": False,
+    "base_channels": 64,
     "num_heads": 4,
+    "attention": False
 }
 
 NUM_GPUS = torch.cuda.device_count()
+
+
+def get_local_rank() -> int:
+    """Local rank under srun (SLURM_LOCALID) or torchrun (LOCAL_RANK); 0 if run plainly."""
+    return int(os.environ.get("SLURM_LOCALID", os.environ.get("LOCAL_RANK", 0)))
+
+def get_device_index() -> int:
+    # If SLURM already restricted this task to one GPU (--gpus-per-task=1), it's always index 0.
+    return 0 if torch.cuda.device_count() == 1 else get_local_rank()
+
+def make_storage(study_name: str) -> JournalStorage:
+    return JournalStorage(JournalFileBackend(f"optuna_{study_name}.journal"))
+
+def print_and_save_summary(study: optuna.Study, study_name: str):
+    # Numerical importances (fANOVA: share of val-loss variance explained by each parameter)
+    imp = get_param_importances(study, evaluator=FanovaImportanceEvaluator(seed=0))
+    for name, value in imp.items():
+        print(f"{name:15s} {value:.3f}")
+
+    # Plots (plotly; saved as HTML)
+    plot_param_importances(study).write_html("hpo_importances.html")
+    plot_slice(study).write_html("hpo_slice.html")                    # loss vs each parameter
+    plot_contour(study, params=["lr", "min_lr"]).write_html("hpo_contour.html")  # interactions
+    plot_parallel_coordinate(study).write_html("hpo_parallel.html")
+    plot_optimization_history(study).write_html("hpo_history.html")
+
+    # All trials as a table for your own analysis / thesis figures
+    study.trials_dataframe().to_csv("hpo_trials.csv", index=False)
 
 
 # ── Optuna objective ─────────────────────────────────────────────────────────────
@@ -114,7 +158,8 @@ def objective(trial: optuna.Trial, config_path: Path, max_epochs_hpo: int) -> fl
 
     trainer = pl.Trainer(
         accelerator="gpu",
-        devices=1,              # One GPU per trial — parallelism is across trials
+        devices=[get_device_index()],
+        plugins=[LightningEnvironment()],
         precision="bf16-mixed",
         max_epochs=max_epochs_hpo,
         accumulate_grad_batches=4,
@@ -157,32 +202,25 @@ def run_hpo(config_path: str, n_trials: int, max_epochs_hpo: int, study_name: st
     if not config_path.exists():
         raise FileNotFoundError(f"Config not found: {config_path}")
 
-    if NUM_GPUS == 0:
-        raise RuntimeError("No GPUs found. HPO requires at least one GPU.")
-
-    log.info(f"Running {n_trials} trials across {NUM_GPUS} GPU(s).")
-
-    # Study is persisted to SQLite so it survives crashes and can be resumed
-    storage = f"sqlite:///optuna_{study_name}.db"
-
+    rank = get_local_rank()
     study = optuna.create_study(
         study_name=study_name,
-        storage=storage,
-        load_if_exists=True,        # Resume if the DB already exists
+        storage=make_storage(study_name),
+        load_if_exists=True,                     # safe with JournalStorage across processes
         direction="minimize",
-        sampler=TPESampler(seed=42), # Bayesian (Tree-structured Parzen Estimator)
-        pruner=MedianPruner(
-            n_startup_trials=5,     # Don't prune the first 5 trials
-            n_warmup_steps=3,       # Don't prune before epoch 3
-        ),
+        sampler=TPESampler(seed=42 + rank, constant_liar=True),
+        pruner=ThresholdPruner(upper=0.5, n_warmup_steps=3),
     )
 
     study.optimize(
         lambda trial: objective(trial, config_path, max_epochs_hpo),
-        n_trials=n_trials,
-        n_jobs=NUM_GPUS,            # Run NUM_GPUS trials in parallel
-        show_progress_bar=True,
+        n_jobs=1,                                # one trial at a time per process/GPU
+        callbacks=[MaxTrialsCallback(n_trials, states=(TrialState.COMPLETE, TrialState.PRUNED))],
+        gc_after_trial=True,
     )
+
+    if rank == 0:                                # only one process writes the summary
+        print_and_save_summary(study, study_name)   # the results block from before, moved into a function
 
     # ── Results ───────────────────────────────────────────────────────────────
     print("\n" + "=" * 60)
@@ -203,7 +241,7 @@ def run_hpo(config_path: str, n_trials: int, max_epochs_hpo: int, study_name: st
             f.write(f"  {k}: {v}\n")
         f.write("\nAll trials:\n")
         for t in study.trials:
-            f.write(f"  Trial {t.number}: {t.value:.6f} — {t.params}\n")
+            f.write(f"  Trial {t.number}: {t.state if t.value is None else t.value:.6f} — {t.params}\n")
     print(f"Results saved to {summary_path}")
 
 

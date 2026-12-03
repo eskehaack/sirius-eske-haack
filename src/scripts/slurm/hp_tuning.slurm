@@ -5,9 +5,9 @@
 #SBATCH --nodes=1
 #SBATCH --ntasks-per-node=8
 #SBATCH --gpus-per-node=8
-#SBATCH --time=01:00:00
-#SBATCH --output=./hpc_outputs/train/%x-%j.out
-#SBATCH --error=./hpc_outputs/train/%x-%j.err
+#SBATCH --time=12:00:00
+#SBATCH --output=./hpc_outputs/hpo/%x-%j.out
+#SBATCH --error=./hpc_outputs/hpo/%x-%j.err
 
 set -euo pipefail
 
@@ -36,8 +36,8 @@ srun --ntasks=1 rocm-smi
 
 # ---------------- Run ----------------
 cd "/scratch/project_465002687/sirius/"
-SIF="/scratch/project_465002687/ec_earth/containers/dockerv5.sif"
-CONFIG_PATH="./src/configs/sample_config.toml"   # <- check: same config for train and sample?
+SIF="/scratch/project_465002687/ec_earth/containers/dockerv7.sif"
+CONFIG_PATH="./src/configs/sample_config.toml"
 
 CPU_BIND="mask_cpu:0xfe000000000000,0xfe00000000000000,0xfe0000,0xfe000000,0xfe,0xfe00,0xfe00000000,0xfe0000000000"
 
@@ -46,6 +46,6 @@ srun --kill-on-bad-exit=1 --label --cpu-bind="$CPU_BIND" \
     singularity exec --bind /scratch/project_465002687 "$SIF" \
     python -m src.hp_tuning \
         --config_path "$CONFIG_PATH" \
-        --n-trials 20 \
-        --max-epochs-hpo 30 \
-        --study-name "edm_hpo"
+        --n_trials 30 \
+        --max_epochs_hpo 30 \
+        --study_name "unet_hpo"
