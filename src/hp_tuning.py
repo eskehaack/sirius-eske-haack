@@ -12,8 +12,10 @@ os.environ.pop("CUDA_VISIBLE_DEVICES", None)
 import argparse
 import logging
 from pathlib import Path
+import yaml
 
 import torch
+import torch.nn.functional as F
 import optuna
 from optuna.pruners import ThresholdPruner
 from optuna.samplers import TPESampler
@@ -27,13 +29,8 @@ from optuna.visualization import (
     plot_parallel_coordinate, plot_optimization_history,
 )
 import lightning.pytorch as pl
-from lightning.pytorch.callbacks import ModelCheckpoint, LearningRateMonitor
-from lightning.pytorch.callbacks.early_stopping import EarlyStopping
-from lightning.pytorch.loggers import TensorBoardLogger
-from lightning.pytorch.plugins.environments import LightningEnvironment
 
 from src.data_builders.dataloader import DataModule
-from src.data_builders.smhi_dataloader import parse_config
 from src.models import MODELREGISTRY
 
 log = logging.getLogger(__name__)
@@ -42,23 +39,18 @@ log = logging.getLogger(__name__)
 # Adjust these ranges to taste.
 
 SEARCH_SPACE = {
-    "lr":             ("float_log", 2e-4, 7e-4),          # log-uniform
-    "min_lr":         ("float_log", 0.01, 0.5),           # log-uniform
-    "dropout":        ("float", 0.0, 0.3),
+    "num_steps":      ("categorical", [500, 700, 900, 1000]),
+    "S_churn":        ("categorical", [0, 10, 20, 30, 40, 50, 60, 70, 80]),
+    "rho":            ("float", 6.0, 8.0),
+    "cfg_scale":      ("categorical", [0.5, 1.0, 1.5, 2.0]),
+    "S_noise":        ("float", 1.0, 1.1),
 }
 
 FIXED_HYPERPARAMS = {
-    "target_channels": 4,
-    "condition_channels": 20,
-    "image_size": [432, 432],
-    "backbone": "super_unet",
-    "diffusion_model": "conditional_unet",
-    "schedule": "cosine",
-    "timesteps": 1000,
-    "channel_mults": [1, 2, 4, 8],
-    "base_channels": 64,
-    "num_heads": 4,
-    "attention": False
+    "S_min": 0.0,
+    "S_max": float("inf"),
+    "sigma_min": 0.002,
+    "sigma_max": 160.0,
 }
 
 NUM_GPUS = torch.cuda.device_count()
@@ -91,10 +83,35 @@ def print_and_save_summary(study: optuna.Study, study_name: str):
     # All trials as a table for your own analysis / thesis figures
     study.trials_dataframe().to_csv("hpo_trials.csv", index=False)
 
+def load_checkpoint(run_id: str, checkpoint: str = "last", static_features: torch.Tensor = None) -> tuple[pl.LightningModule, dict]:
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+    checkpoint_path = Path(f"./checkpoints/{run_id}/{checkpoint}.ckpt")
+    log_path = Path(f"./logs/{run_id}/version_0/hparams.yaml")
+    if log_path.exists():
+        with open(log_path, "r") as f:
+            hparams = yaml.safe_load(f)
+        m_spec = hparams.get("hyperparameters", {}).get("diffusion_model", "conditional_ddpm")
+    else:
+        m_spec = "conditional_ddpm"
+
+    print(f"Loading model {m_spec} from checkpoint: {checkpoint_path}")
+    if not checkpoint_path.exists():
+        raise FileNotFoundError(
+            f"Checkpoint file not found: {checkpoint_path}\nModel training did not complete as expected."
+        )
+
+    model = MODELREGISTRY[m_spec].load_from_checkpoint(checkpoint_path, static_features=static_features)
+    model.eval()
+    model.to(device)
+    # _load_batch caches the interpolated static field; reset so it is rebuilt from this run's data
+    model.static = None
+    return model, hparams
+
 
 # ── Optuna objective ─────────────────────────────────────────────────────────────
 
-def objective(trial: optuna.Trial, config_path: Path, max_epochs_hpo: int) -> float:
+def objective(trial: optuna.Trial, run_id: str, checkpoint: str, config_path: Path) -> float:
     """One Optuna trial = one model training run on a dedicated GPU."""
 
     # ── Pin this trial to one GPU ──────────────────────────────────────────────
@@ -114,23 +131,13 @@ def objective(trial: optuna.Trial, config_path: Path, max_epochs_hpo: int) -> fl
         elif kind == "categorical":
             sampled[name] = trial.suggest_categorical(name, args[0])
 
-    # ── Build hyperparameter dict (mirrors what parse_config would give) ───────
-    config: dict = parse_config("training", config_path)
-    hyperparameters: dict = parse_config("hyperparams", config_path)
+    # ── Params ────────────────────────────────────────────────────────────────
+    inference_params = {**FIXED_HYPERPARAMS, **sampled}
 
-    hyperparameters.update(sampled)
-    hyperparameters.update(FIXED_HYPERPARAMS)
-    hyperparameters["max_epochs"] = max_epochs_hpo
-    hyperparameters["run_id"] = f"optuna_trial_{trial.number}"
-
-    batch_size   = int(config["batch_size"])
-    num_workers  = int(config["num_workers"])
-    log_every_n  = int(config["log_every_n_step"])
-
+    # ── Data ──────────────────────────────────────────────────────────────────
     seed = 42 + trial.number   # Different seed per trial, but reproducible
     pl.seed_everything(seed, workers=True)
 
-    # ── Data ──────────────────────────────────────────────────────────────────
     datamodule = DataModule(
         batch_size=batch_size,
         num_workers=num_workers,
@@ -138,66 +145,26 @@ def objective(trial: optuna.Trial, config_path: Path, max_epochs_hpo: int) -> fl
         seed=seed,
     )
     datamodule.setup()
+    dataloader = datamodule.val_dataloader()
 
     # ── Model ─────────────────────────────────────────────────────────────────
-    static_features = datamodule.train_ds.static_features
-    model = MODELREGISTRY[hyperparameters["diffusion_model"]](
-        backbone=hyperparameters["backbone"],
-        hyperparameters=hyperparameters,
-        static_features=static_features,
-    )
+    model, config = load_checkpoint(run_id, checkpoint, static_features=datamodule.train_ds.static_features)
 
-    run_id = hyperparameters["run_id"]
-    checkpoint_dir = Path(config["checkpoint_dir"]) / "optuna" / run_id
+    batch_size   = int(config["batch_size"])
+    num_workers  = int(config["num_workers"])
 
-    # ── Optuna pruning callback ────────────────────────────────────────────────
-    # Reports val_loss to Optuna after each epoch so bad trials can be killed early.
-    pruning_callback = optuna.integration.PyTorchLightningPruningCallback(
-        trial, monitor="val_loss"
-    )
+    # ── Optimization ──────────────────────────────────────────────────────────
+    batch_losses = torch.zeros(len(dataloader), dtype=torch.float32, device=model.device)
+    for i, batch in enumerate(dataloader):
+        x0, condition = model.load_batch(batch)
+        x_hat = model.sample(condition, num_steps=model.timesteps, hparams=inference_params)
+        batch_losses[i] = F.mse_loss(x_hat, x0).item()
 
-    trainer = pl.Trainer(
-        accelerator="gpu",
-        devices=[get_device_index()],
-        plugins=[LightningEnvironment()],
-        precision="bf16-mixed",
-        max_epochs=max_epochs_hpo,
-        accumulate_grad_batches=4,
-        callbacks=[
-            ModelCheckpoint(
-                dirpath=checkpoint_dir,
-                filename="hpo-{epoch:03d}-{val_loss:.4f}",
-                monitor="val_loss",
-                mode="min",
-                save_top_k=1,
-            ),
-            LearningRateMonitor(logging_interval="step"),
-            EarlyStopping(
-                monitor="val_loss",
-                mode="min",
-                patience=5,         # Shorter patience during HPO
-                check_on_train_epoch_end=False,
-            ),
-            pruning_callback,
-        ],
-        logger=TensorBoardLogger(save_dir="logs/optuna", name=run_id),
-        log_every_n_steps=log_every_n,
-        enable_progress_bar=False,
-    )
-
-    trainer.fit(model, datamodule=datamodule)
-
-    # Return best val_loss seen (not necessarily the last epoch)
-    best_val_loss = trainer.callback_metrics.get("val_loss")
-    if best_val_loss is None:
-        raise optuna.exceptions.TrialPruned("No val_loss reported.")
-
-    return float(best_val_loss)
-
+    return batch_losses.mean().item()
 
 # ── Main ──────────────────────────────────────────────────────────────────────
 
-def run_hpo(config_path: str, n_trials: int, max_epochs_hpo: int, study_name: str):
+def run_hpo(run_id: str, checkpoint: str, config_path: str, n_trials: int, study_name: str):
     config_path = Path(config_path)
     if not config_path.exists():
         raise FileNotFoundError(f"Config not found: {config_path}")
@@ -213,7 +180,7 @@ def run_hpo(config_path: str, n_trials: int, max_epochs_hpo: int, study_name: st
     )
 
     study.optimize(
-        lambda trial: objective(trial, config_path, max_epochs_hpo),
+        lambda trial: objective(trial, run_id, checkpoint, config_path),
         n_jobs=1,                                # one trial at a time per process/GPU
         callbacks=[MaxTrialsCallback(n_trials, states=(TrialState.COMPLETE, TrialState.PRUNED))],
         gc_after_trial=True,
@@ -247,9 +214,10 @@ def run_hpo(config_path: str, n_trials: int, max_epochs_hpo: int, study_name: st
 
 def parse_args():
     parser = argparse.ArgumentParser(description="Optuna HPO for EDM.")
+    parser.add_argument("--run_id", type=str, required=True, help="Run ID defining directory for checkpoint file")
+    parser.add_argument("--checkpoint", type=str, default="last", help="Name of checkpoint file")
     parser.add_argument("--config_path", type=str, default="./src/configs/training_config.toml")
     parser.add_argument("--n_trials", type=int, default=20, help="Total number of HPO trials.")
-    parser.add_argument("--max_epochs_hpo", type=int, default=30, help="Max epochs per trial (shorter than full training).")
     parser.add_argument("--study_name", type=str, default="edm_hpo")
     return parser.parse_args()
 
@@ -260,8 +228,9 @@ if __name__ == "__main__":
 
     args = parse_args()
     run_hpo(
+        run_id=args.run_id,
+        checkpoint=args.checkpoint,
         config_path=args.config_path,
         n_trials=args.n_trials,
-        max_epochs_hpo=args.max_epochs_hpo,
         study_name=args.study_name,
     )

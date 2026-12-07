@@ -108,10 +108,6 @@ class LitEDM(LitConditionalDiffusion):
     ):
         super().__init__(backbone, hyperparameters, static_features)
 
-        self.sigma_min = hyperparameters.get("sigma_min", 0.002)
-        self.sigma_max = hyperparameters.get("sigma_max", 160.0)
-        self.rho = hyperparameters.get("rho", 7.0)
-
         self.sigma_data = hyperparameters.get("sigma_data", 1.0)
         self.p_mean = hyperparameters.get("p_mean", -0.4)
         self.p_std = hyperparameters.get("p_std", 1.0)
@@ -237,11 +233,14 @@ class LitEDM(LitConditionalDiffusion):
         S_max: float = hparams.get("S_max", float("inf"))
         S_noise: float = hparams.get("S_noise", 1.0)
         cfg_scale: float = hparams.get("cfg_scale", 1.0)
+        sigma_min: float = hparams.get("sigma_min", 0.002)
+        sigma_max: float = hparams.get("sigma_max", 160.0)
+        rho: float = hparams.get("rho", 7.0)
 
-        sigmas = self._get_sigmas_karras(num_steps, self.sigma_min, self.sigma_max, self.rho, device)
+        sigmas = self._get_sigmas_karras(num_steps, sigma_min, sigma_max, rho, device)
         sigmas = torch.cat([sigmas, sigmas.new_zeros(1)])  # terminal sigma = 0
 
-        x = torch.randn(B, self.target_channels, H, W, device=device) * self.sigma_max
+        x = torch.randn(B, self.target_channels, H, W, device=device) * sigma_max
 
         means = torch.zeros((num_steps, B, 4), device=device)
         stds = torch.zeros((num_steps, B, 4), device=device)
