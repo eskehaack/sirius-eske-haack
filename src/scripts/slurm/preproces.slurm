@@ -4,7 +4,7 @@
 #SBATCH --partition=small-g
 #SBATCH --nodes=1
 #SBATCH --ntasks-per-node=1
-#SBATCH --cpus-per-task=16
+#SBATCH --cpus-per-task=7
 #SBATCH --mem=256G
 #SBATCH --time=04:00:00
 #SBATCH --output=./hpc_outputs/preprocess/%x-%j.out

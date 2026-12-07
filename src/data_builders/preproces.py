@@ -4,7 +4,7 @@ from smhi_dataloader import ClimateDataBuilder, parse_config
 
 
 
-config_path = '/scratch/project_465002687/sirius/src/configs/training_config.toml'
+config_path = '/scratch/project_465002687/sirius/src/configs/inference_sets/historical_historical_r2.toml'
 date_config = parse_config(config_path=config_path, config_keyword="dates")
 preprocessing_config = parse_config(config_path=config_path, config_keyword="preprocessing")
 predictor_config = parse_config(config_path=config_path, config_keyword="predictors")
