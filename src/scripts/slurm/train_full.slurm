@@ -8,7 +8,7 @@
 #SBATCH --nodes=1
 #SBATCH --ntasks-per-node=8
 #SBATCH --gpus-per-node=8
-#SBATCH --time=24:00:00
+#SBATCH --time=10:00:00
 #SBATCH --output=./hpc_outputs/train/%x-%j.out
 #SBATCH --error=./hpc_outputs/train/%x-%j.err
 
@@ -50,3 +50,4 @@ srun --kill-on-bad-exit=1 --label --cpu-bind="$CPU_BIND" \
     python -m src.train \
         --config_path "$CONFIG_PATH" \
         --run_id "$SLURM_JOB_ID" \
+        --checkpoint_path "/scratch/project_465002687/sirius/checkpoints/24243172/last.ckpt" \

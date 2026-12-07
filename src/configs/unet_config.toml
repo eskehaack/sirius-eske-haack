@@ -8,19 +8,19 @@ log_every_n_step = 10
 
 [hyperparams]
 lr = 1e-4
-min_lr = 0.07
+min_lr = 0.5
 backbone = "super_unet"
 target_channels = 4
 condition_channels = 20
 base_channels = 64
-channel_mults = [2, 4, 8, 12]
+channel_mults = [2, 4, 8, 16]
 attention = false
 num_heads = 4
 diffusion_model = "conditional_unet"
 schedule = "cosine"
 timesteps = 1000
 image_size = [432, 432]
-dropout = 0.05
+dropout = 0.0
 
 [dates]
 train_blocks = [
