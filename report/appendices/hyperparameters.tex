@@ -1,0 +1,45 @@
+\section{Hyperparameters}
+
+\begin{table}[]
+    \centering
+    \begin{tabular}{c|c}
+        Max epochs & 50 \\
+        Max learning rate & $10^{-4}$ \\
+        Min learning rate & $0.07 \cdot 10^{-4}$ \\
+        UNet layers & [128, 256, 512, 768] \\
+        Dropout & 0.0 \\
+        Groups & 8 \\
+        Time embedding dimension & 256 \\
+        Diffusion steps & 1000 \\
+        Image size & 432x432
+    \end{tabular}
+    \caption{Caption}
+    \label{tab:placeholder}
+\end{table}
+
+% lr = 1e-4
+% min_lr = 0.07
+% backbone = "super_unet"
+% target_channels = 4
+% condition_channels = 20
+% base_channels = 64
+% channel_mults = [2, 4, 8, 12]
+% attention = false
+% num_heads = 4
+% diffusion_model = "edm"
+% schedule = "cosine"
+% timesteps = 1000
+% image_size = [432, 432]
+% dropout = 0.05
+% self.training_image_size: tuple[int, int] = hyperparameters['image_size']
+% self.lr: float = hyperparameters['lr']
+% self.min_lr: float = hyperparameters.get("min_lr", self.lr * 0.5)
+% self.max_epochs: int = hyperparameters['max_epochs']
+% self.timesteps: int = hyperparameters.get("timesteps", 1000)
+% base_channels = hyperparameters.get("base_channels", 32)
+% channel_mults = hyperparameters.get("channel_mults", [1, 2, 3, 4])
+% time_dim = hyperparameters.get("time_dim", 256)
+% groups = hyperparameters.get("groups", 8)
+% dropout = hyperparameters.get("dropout", 0.0)
+% attention = hyperparameters.get("attention", False)
+% num_heads = hyperparameters.get("num_heads", 4)
